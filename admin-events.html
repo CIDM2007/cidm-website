@@ -54,6 +54,17 @@
         .member-list-modal .member-text { min-width:0; line-height:1.35; white-space:normal; overflow-wrap:anywhere; }
         .member-search { margin-bottom:.5rem; }
         .member-search input { font-size:.82rem; }
+        .preset-row { display:flex; gap:.5rem; margin-bottom:.5rem; }
+        .preset-row select { flex:1; min-width:0; }
+        .preset-row .btn { flex:0 0 auto; font-size:.8rem; }
+        .preset-item { display:flex; align-items:flex-start; gap:.6rem; padding:.6rem 0; border-bottom:1px solid #e2e8f0; }
+        .preset-item-text { flex:1; min-width:0; }
+        .preset-item-label { font-size:.86rem; font-weight:700; color:#1e293b; overflow-wrap:anywhere; }
+        .preset-item-info { font-size:.78rem; color:#475569; white-space:pre-wrap; overflow-wrap:anywhere; }
+        .preset-item .btn { flex:0 0 auto; font-size:.76rem; padding:.4rem .7rem; }
+        #preset-form { margin-top:1rem; }
+        #preset-form h3 { font-size:.86rem; font-weight:700; color:#1d4ed8; margin-bottom:.6rem; }
+        #preset-info { min-height:120px; }
         .muted-note { color:#64748b; font-size:.76rem; margin-top:.3rem; }
         .btn { border:none; border-radius:.6rem; padding:.58rem 1rem; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:.35rem; }
         .btn-primary { background:linear-gradient(135deg,#2563eb,#0ea5e9); color:#fff; box-shadow: 0 8px 18px rgba(37, 99, 235, 0.2); }
@@ -111,7 +122,14 @@
                     </div>
                     <div class="form-group" id="location-info-group">
                         <label for="location_info">場所/オンライン接続情報 *</label>
+                        <div class="preset-row">
+                            <select id="location-preset" aria-label="登録済みの会議IDから選択" disabled>
+                                <option value="">読み込み中...</option>
+                            </select>
+                            <button type="button" class="btn btn-secondary" id="open-preset-modal"><i class="fa-solid fa-gear"></i> ID管理</button>
+                        </div>
                         <textarea id="location_info" name="location_info" required></textarea>
+                        <div class="muted-note">会議IDを選ぶと接続情報が入ります。入力後の修正や直接入力もできます。</div>
                     </div>
                     <div class="form-group">
                         <label for="event_description">イベント内容</label>
@@ -215,6 +233,31 @@
             <div class="modal-foot">
                 <button type="button" class="btn btn-secondary" id="cancel-filter-list">キャンセル</button>
                 <button type="button" class="btn btn-primary" id="apply-filter-list"><i class="fa-solid fa-check"></i> 選択して戻る</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal-backdrop" id="preset-modal" aria-hidden="true">
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="preset-modal-title">
+            <div class="modal-head">
+                <div class="modal-title" id="preset-modal-title">会議ID・接続情報の管理</div>
+                <button type="button" class="btn btn-secondary" id="close-preset-modal"><i class="fa-solid fa-xmark"></i> 閉じる</button>
+            </div>
+            <div class="modal-body">
+                <div id="preset-list"></div>
+                <form id="preset-form">
+                    <h3 id="preset-form-title">新規登録</h3>
+                    <div class="form-group">
+                        <label for="preset-label">表示名 *</label>
+                        <input id="preset-label" maxlength="100" required placeholder="例: 理事会用 Zoom">
+                    </div>
+                    <div class="form-group">
+                        <label for="preset-info">場所/オンライン接続情報 *</label>
+                        <textarea id="preset-info" required placeholder="参加URL、ミーティングID、パスコードなど"></textarea>
+                    </div>
+                    <button type="submit" class="btn btn-primary" id="preset-save">登録する</button>
+                    <button type="button" class="btn btn-secondary" id="preset-edit-cancel" style="display:none;">編集をやめる</button>
+                </form>
             </div>
         </div>
     </div>
@@ -419,6 +462,167 @@
         }
     }
 
+    // 場所/オンライン接続情報の登録済みID
+    let connectionPresets = [];
+    let editingPresetId = null;
+    let appliedPresetId = '';
+    let appliedPresetInfo = '';
+    const presetSelect = document.getElementById('location-preset');
+    const presetForm = document.getElementById('preset-form');
+    const presetLabelInput = document.getElementById('preset-label');
+    const presetInfoInput = document.getElementById('preset-info');
+
+    function resetAppliedPreset() {
+        appliedPresetId = '';
+        appliedPresetInfo = '';
+        presetSelect.value = '';
+    }
+
+    function renderPresetSelect(placeholder) {
+        presetSelect.replaceChildren(
+            new Option(placeholder, ''),
+            ...connectionPresets.map((p) => new Option(p.label, p.id))
+        );
+        presetSelect.disabled = connectionPresets.length === 0;
+        if (!connectionPresets.some((p) => p.id === appliedPresetId)) appliedPresetId = '';
+        presetSelect.value = appliedPresetId;
+    }
+
+    function createPresetButton(text, className, onClick) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = `btn ${className}`;
+        button.textContent = text;
+        button.addEventListener('click', () => onClick(button));
+        return button;
+    }
+
+    function renderPresetList(emptyMessage) {
+        const list = document.getElementById('preset-list');
+        if (connectionPresets.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'empty';
+            empty.textContent = emptyMessage;
+            list.replaceChildren(empty);
+            return;
+        }
+        list.replaceChildren(...connectionPresets.map((p) => {
+            const item = document.createElement('div');
+            item.className = 'preset-item';
+            const text = document.createElement('div');
+            text.className = 'preset-item-text';
+            const label = document.createElement('div');
+            label.className = 'preset-item-label';
+            label.textContent = p.label;
+            const info = document.createElement('div');
+            info.className = 'preset-item-info';
+            info.textContent = p.connection_info;
+            text.append(label, info);
+            item.append(
+                text,
+                createPresetButton('編集', 'btn-secondary', () => setPresetForm(p)),
+                createPresetButton('削除', 'btn-danger', (button) => deletePreset(p, button))
+            );
+            return item;
+        }));
+    }
+
+    function setPresetForm(preset) {
+        editingPresetId = preset ? preset.id : null;
+        presetLabelInput.value = preset ? preset.label : '';
+        presetInfoInput.value = preset ? preset.connection_info : '';
+        document.getElementById('preset-form-title').textContent = preset ? '登録内容を編集' : '新規登録';
+        document.getElementById('preset-save').textContent = preset ? '更新する' : '登録する';
+        document.getElementById('preset-edit-cancel').style.display = preset ? '' : 'none';
+        if (preset) presetLabelInput.focus();
+    }
+
+    async function loadConnectionPresets() {
+        const { data, error } = await supabaseClient
+            .from('meeting_connection_presets')
+            .select('id, label, connection_info')
+            .order('label', { ascending: true });
+        connectionPresets = error ? [] : (data || []);
+        if (error) {
+            window.cidmAdminUi.showToast('会議IDの取得に失敗しました: ' + error.message, 'error', 3000);
+        }
+        renderPresetSelect(error ? '会議IDを取得できません' : (connectionPresets.length ? '会議IDを選択' : '会議IDが未登録です'));
+        renderPresetList(error ? '会議IDを取得できませんでした' : '登録済みの会議IDはありません');
+    }
+
+    async function applySelectedPreset() {
+        const preset = connectionPresets.find((p) => p.id === presetSelect.value);
+        if (!preset) {
+            // 「会議IDを選択」に戻したとき、手を加えていない内容だけ消す
+            if (appliedPresetInfo && form.location_info.value === appliedPresetInfo) form.location_info.value = '';
+            resetAppliedPreset();
+            return;
+        }
+        const current = form.location_info.value;
+        if (current.trim() && current !== appliedPresetInfo && current !== preset.connection_info) {
+            const accepted = await window.cidmAdminUi.showConfirm('入力済みの接続情報を、選択した会議IDの内容に置き換えますか？', { confirmText: '置き換える' });
+            if (!accepted) {
+                presetSelect.value = appliedPresetId;
+                return;
+            }
+        }
+        form.location_info.value = preset.connection_info;
+        appliedPresetId = preset.id;
+        // textarea は改行を正規化するため、反映後の値を控える
+        appliedPresetInfo = form.location_info.value;
+    }
+
+    async function savePreset() {
+        const values = { label: presetLabelInput.value.trim(), connection_info: presetInfoInput.value.trim() };
+        if (!values.label || !values.connection_info) {
+            window.cidmAdminUi.showToast('表示名と接続情報を入力してください。', 'error', 2200);
+            return;
+        }
+        const table = supabaseClient.from('meeting_connection_presets');
+        const { error } = await (editingPresetId
+            ? table.update(values).eq('id', editingPresetId).select('id').single()
+            : table.insert(values));
+        if (error) {
+            const message = error.code === '23505' ? '同じ表示名がすでに登録されています。' : '保存に失敗しました: ' + error.message;
+            window.cidmAdminUi.showToast(message, 'error', 3000);
+            return;
+        }
+        window.cidmAdminUi.showToast('会議IDを保存しました。', 'success', 1200);
+        await loadConnectionPresets();
+        return true;
+    }
+
+    async function deletePreset(preset, button) {
+        const accepted = await window.cidmAdminUi.showConfirm(`「${preset.label}」を削除しますか？作成済みのイベントには影響しません。`, { confirmText: '削除する' });
+        if (!accepted) return;
+        await window.cidmAdminUi.runWithButtonBusy(button, async () => {
+            const { error } = await supabaseClient.from('meeting_connection_presets').delete().eq('id', preset.id);
+            if (error) {
+                window.cidmAdminUi.showToast('削除に失敗しました: ' + error.message, 'error', 3000);
+                return;
+            }
+            if (editingPresetId === preset.id) setPresetForm(null);
+            await loadConnectionPresets();
+        }, '削除中...');
+    }
+
+    function togglePresetModal(show) {
+        const modal = document.getElementById('preset-modal');
+        modal.classList.toggle('show', show);
+        modal.setAttribute('aria-hidden', String(!show));
+        if (show) setPresetForm(null);
+    }
+
+    presetSelect.addEventListener('change', applySelectedPreset);
+    document.getElementById('open-preset-modal').addEventListener('click', () => togglePresetModal(true));
+    document.getElementById('close-preset-modal').addEventListener('click', () => togglePresetModal(false));
+    document.getElementById('preset-edit-cancel').addEventListener('click', () => setPresetForm(null));
+    presetForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const saved = await window.cidmAdminUi.runWithButtonBusy(document.getElementById('preset-save'), savePreset, '保存中...');
+        if (saved) setPresetForm(null);
+    });
+
     function formatDate(v) {
         if (!v) return '';
         return new Date(v).toLocaleString('ja-JP');
@@ -591,6 +795,7 @@
 
             window.cidmAdminUi.showToast('イベントを作成しました。', 'success', 1200);
             form.reset();
+            resetAppliedPreset();
             if (form.querySelector('input[name="target_mode"][value="manual"]')) {
                 form.querySelector('input[name="target_mode"][value="manual"]').checked = true;
             }
@@ -736,7 +941,7 @@
         const ok = await window.cidmAdminAuth.ensureAuthenticated(supabaseClient, 'admin.html');
         if (!ok) return;
         form.invite_mail_body.value = getDefaultInviteBodyByMode(getDeliveryMode());
-        await loadMemberMaster();
+        await Promise.all([loadMemberMaster(), loadConnectionPresets()]);
         updateTargetModeUI();
         updateDeliveryModeUI();
         loadEvents();
